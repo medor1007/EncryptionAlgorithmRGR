@@ -379,9 +379,40 @@ bool write_cli_bytes(const std::string& path,
     return prepare_output_directory(path) && write_file(path, write);
 }
 
+std::string default_key_destination(const CommandLineOptions& options) {
+    return options.output_path == "-"
+        ? "keys/" + options.algorithm + ".used.keys.bin"
+        : options.output_path + ".keys.bin";
+}
+
+bool save_encryption_key(const CommandLineOptions& options, const SecureBytes& record) {
+    const bool announce = options.save_key_path.empty() || options.save_key_path == "-";
+    CommandLineOptions destination_options = options;
+    if (announce) destination_options.save_key_path = default_key_destination(options);
+    const auto& path = destination_options.save_key_path;
+    if (announce && options.key_path != "-") {
+        std::error_code error;
+        if (std::filesystem::equivalent(options.key_path, path, error)) {
+            // При повторном шифровании можно взять уже сохранённую пару.
+            destination_options.key_path.clear();
+        }
+    }
+    std::string error;
+    if (!validate_file_paths(destination_options, error)) {
+        std::cerr << error << '\n';
+        return false;
+    }
+
+    if (!write_cli_bytes(path, record.data(), record.size())) {
+        std::cerr << "Не удалось записать ключ шифрования в «" << path << "».\n";
+        return false;
+    }
+    if (announce) std::cerr << "Ключ шифрования сохранён в «" << path << "».\n";
+    return true;
+}
+
 bool load_operation_key(const CommandLineOptions& options, const CipherModule& module,
-                        SecureBytes& key) {
-    SecureBytes key_record;
+                        SecureBytes& key, SecureBytes& key_record) {
     const std::size_t key_size = module.api()->get_algorithm_info()->key_size;
     constexpr std::size_t header_size = KEY_PAIR_MAGIC.size() + 2 * sizeof(std::uint64_t);
     if (key_size > (std::numeric_limits<std::size_t>::max() - header_size) / 2) {
@@ -417,6 +448,7 @@ int execute_cli(const CommandLineOptions& options, const char* executable_path) 
 
     SecureBytes encryption_key;
     SecureBytes decryption_key;
+    SecureBytes key_record;
     VectorCleanser encryption_key_cleanser{encryption_key};
     VectorCleanser decryption_key_cleanser{decryption_key};
     if (options.mode == OperationMode::GENERATE_KEY || options.generate_key) {
@@ -424,23 +456,17 @@ int execute_cli(const CommandLineOptions& options, const char* executable_path) 
             std::cerr << "Не удалось сгенерировать ключи.\n";
             return 1;
         }
-        auto key_record = make_key_pair_record(encryption_key, decryption_key);
-        VectorCleanser key_record_cleanser{key_record};
-        if (options.write_key) {
-            if (!write_cli_bytes("-", key_record.data(), key_record.size())) {
-                std::cerr << "Не удалось вывести ключи в стандартный поток.\n";
+        key_record = make_key_pair_record(encryption_key, decryption_key);
+        if (options.mode == OperationMode::GENERATE_KEY) {
+            const std::string path = options.write_key ? "-" : options.save_key_path;
+            if (path.empty() || !write_cli_bytes(path, key_record.data(), key_record.size())) {
+                std::cerr << "Не удалось вывести или сохранить пару ключей.\n";
                 return 1;
             }
             return 0;
         }
-        if (options.save_key_path.empty() ||
-            !write_cli_bytes(options.save_key_path, key_record.data(), key_record.size())) {
-            std::cerr << "Не удалось сохранить пару ключей.\n";
-            return 1;
-        }
-        if (options.mode == OperationMode::GENERATE_KEY) return 0;
     } else {
-        if (!load_operation_key(options, module, encryption_key)) return 1;
+        if (!load_operation_key(options, module, encryption_key, key_record)) return 1;
     }
 
     const auto* api = module.api();
@@ -485,6 +511,12 @@ int execute_cli(const CommandLineOptions& options, const char* executable_path) 
             : "Не удалось расшифровать входные данные. Проверьте ключ и контейнер.\n");
         return 1;
     }
+    if (encrypting && !save_encryption_key(options, key_record)) return 1;
+    if (encrypting && options.save_key_path == "-" &&
+        !write_cli_bytes("-", key_record.data(), key_record.size())) {
+        std::cerr << "Не удалось вывести пару ключей в стандартный поток.\n";
+        return 1;
+    }
     if (std::fflush(output_spool.get()) != 0 ||
         !commit_cli_output(options.output_path, output_spool.get())) {
         std::cerr << "Не удалось записать результат.\n";
@@ -503,7 +535,8 @@ bool transform_text(const CommandLineOptions& options, const char* executable_pa
         return false;
     }
     SecureBytes key;
-    if (!load_operation_key(options, module, key)) return false;
+    SecureBytes key_record;
+    if (!load_operation_key(options, module, key, key_record)) return false;
 
     const auto* api = module.api();
     const bool encrypting = options.mode == OperationMode::ENCRYPT;
@@ -524,5 +557,5 @@ bool transform_text(const CommandLineOptions& options, const char* executable_pa
         return false;
     }
     result.resize(output.size);
-    return true;
+    return !encrypting || save_encryption_key(options, key_record);
 }

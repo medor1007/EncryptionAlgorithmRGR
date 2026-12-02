@@ -31,7 +31,7 @@ bool parse(const std::vector<std::string>& arguments,
 int main() {
     std::cout << "Проверка аргументов командной строки\n";
     int passed = 0;
-    constexpr int TOTAL = 16;
+    constexpr int TOTAL = 18;
     passed += parse({"encryption_rgr"}, ParseResult::HELP, "справка без аргументов");
     passed += parse({"encryption_rgr", "--unknown", "--help"},
                     ParseResult::HELP, "справка при конфликтующих аргументах");
@@ -74,6 +74,12 @@ int main() {
     passed += parse({"encryption_rgr", "-a", "hill", "-m", "encrypt",
                      "-g", "-s", "-", "-i", "source.bin"},
                     ParseResult::ERROR, "конфликт ключа и шифротекста в стандартном выводе");
+    passed += parse({"encryption_rgr", "-a", "hill", "-m", "encrypt",
+                     "-k", "original.bin", "-s", "copy.bin", "-i", "source.bin"},
+                    ParseResult::READY, "сохранение копии готового ключа");
+    passed += parse({"encryption_rgr", "-a", "hill", "-m", "decrypt",
+                     "-k", "original.bin", "-s", "copy.bin", "-i", "source.bin"},
+                    ParseResult::ERROR, "запрет сохранения ключа при расшифровании");
     std::cout << "Пройдено проверок: " << passed << " из " << TOTAL << '\n';
     return passed == TOTAL ? 0 : 1;
 }

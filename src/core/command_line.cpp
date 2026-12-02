@@ -221,8 +221,8 @@ ParseResult parse_command_line(int argc,
         error = "Для шифрования или расшифрования необходимо указать --key.";
         return ParseResult::ERROR;
     }
-    if (!options.save_key_path.empty() && !options.generate_key) {
-        error = "--save-key при шифровании допустим только вместе с --generate-key.";
+    if (!options.save_key_path.empty() && options.mode != OperationMode::ENCRYPT) {
+        error = "--save-key недоступен при расшифровании.";
         return ParseResult::ERROR;
     }
     if (options.input_path != "-" && options.output_path != "-" &&
@@ -230,7 +230,7 @@ ParseResult parse_command_line(int argc,
         error = "Входной и выходной файлы должны иметь разные пути.";
         return ParseResult::ERROR;
     }
-    if (options.generate_key && options.save_key_path == "-" && options.output_path == "-") {
+    if (options.save_key_path == "-" && options.output_path == "-") {
         error = "Ключ и результат не могут одновременно записываться в стандартный вывод.";
         return ParseResult::ERROR;
     }
@@ -257,7 +257,7 @@ std::string command_line_help(const char* executable_name) {
            "  -i, --input PATH           входной файл; '-' означает стандартный ввод\n"
            "  -o, --output PATH          выходной файл; '-' означает стандартный вывод\n"
            "  -g, --generate-key         создать ключи перед шифрованием\n"
-           "  -s, --save-key PATH        сохранить сгенерированную пару ключей\n"
+           "  -s, --save-key PATH        задать файл для сохранения ключа\n"
            "  -w, --write-key            вывести пару ключей в стандартный поток\n"
            "  -u, --menu                 открыть интерактивное меню\n\n"
            "Примеры:\n"
