@@ -11,6 +11,7 @@
 #include <array>
 #include <chrono>
 #include <future>
+#include <fstream>
 #include <cstdio>
 #include <iostream>
 #include <limits>
@@ -52,43 +53,58 @@ struct FileCloser {
 using FilePtr = std::unique_ptr<std::FILE, FileCloser>;
 
 struct FileStreamContext {
-    std::FILE* input;
-    std::FILE* output;
+    std::istream* input;
+    std::FILE* input_spool;
+    std::FILE* output_spool;
 };
+
+std::size_t read_chunk(std::istream& source, std::uint8_t* buffer, std::size_t capacity) {
+    source.read(reinterpret_cast<char*>(buffer), static_cast<std::streamsize>(capacity));
+    return static_cast<std::size_t>(source.gcount());
+}
+
+bool input_ok(const std::istream& source) {
+    return !source.bad() && (!source.fail() || source.eof());
+}
 
 int read_stream_callback(void* context, std::uint8_t* buffer,
                          std::size_t capacity, std::size_t* bytes_read) {
     if (context == nullptr || buffer == nullptr || bytes_read == nullptr) return 0;
     auto* stream = static_cast<FileStreamContext*>(context);
-    *bytes_read = std::fread(buffer, 1, capacity, stream->input);
-    return std::ferror(stream->input) == 0;
+    if (stream->input_spool != nullptr) {
+        *bytes_read = std::fread(buffer, 1, capacity, stream->input_spool);
+        return std::ferror(stream->input_spool) == 0;
+    }
+    *bytes_read = read_chunk(*stream->input, buffer, capacity);
+    return input_ok(*stream->input);
 }
 
 int write_stream_callback(void* context, const std::uint8_t* buffer,
                           std::size_t size) {
     if (context == nullptr || (buffer == nullptr && size != 0)) return 0;
     auto* stream = static_cast<FileStreamContext*>(context);
-    return size == 0 || std::fwrite(buffer, 1, size, stream->output) == size;
+    return size == 0 || std::fwrite(buffer, 1, size, stream->output_spool) == size;
 }
 
-bool read_key_stream(FILE* source, SecureBytes& data, std::size_t maximum_size) {
+bool read_key_stream(std::istream& source, SecureBytes& data, std::size_t maximum_size) {
     std::array<std::uint8_t, 4096> buffer{};
     struct BufferWiper {
         std::array<std::uint8_t, 4096>& bytes;
         ~BufferWiper() { OPENSSL_cleanse(bytes.data(), bytes.size()); }
     } wiper{buffer};
     while (true) {
-        const std::size_t count = std::fread(buffer.data(), 1, buffer.size(), source);
+        const std::size_t count = read_chunk(source, buffer.data(), buffer.size());
         if (count > maximum_size - data.size()) return false;
         data.insert(data.end(), buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(count));
-        if (count < buffer.size()) return std::ferror(source) == 0;
+        if (count < buffer.size()) return input_ok(source);
     }
 }
 
 bool read_file(const std::string& path, SecureBytes& data, std::size_t maximum_size) {
-    FilePtr file(std::fopen(path.c_str(), "rb"));
-    if (!file || std::setvbuf(file.get(), nullptr, _IONBF, 0) != 0) return false;
-    return read_key_stream(file.get(), data, maximum_size);
+    std::ifstream file;
+    file.rdbuf()->pubsetbuf(nullptr, 0);
+    file.open(std::filesystem::path(path), std::ios::binary);
+    return file && read_key_stream(file, data, maximum_size);
 }
 
 FilePtr create_private_output(const std::filesystem::path& path) {
@@ -113,19 +129,37 @@ FilePtr create_private_output(const std::filesystem::path& path) {
     return FilePtr(file);
 }
 
-bool write_file(const std::string& path, const std::uint8_t* data, std::size_t size) {
+// Поток C++ пишет в уже открытый закрытый от других пользователей файл.
+class PrivateOutputBuffer : public std::streambuf {
+public:
+    explicit PrivateOutputBuffer(FILE* file) : file_(file) {}
+
+protected:
+    std::streamsize xsputn(const char* data, std::streamsize size) override {
+        return static_cast<std::streamsize>(
+            std::fwrite(data, 1, static_cast<std::size_t>(size), file_));
+    }
+
+    int sync() override { return std::fflush(file_) == 0 ? 0 : -1; }
+
+private:
+    FILE* file_;
+};
+
+template <typename Write>
+bool write_file(const std::string& path, Write write) {
     const std::filesystem::path destination(path);
     const std::filesystem::path temporary = path + ".tmp";
-    {
-        FilePtr file = create_private_output(temporary);
-        if (!file) return false;
-        if ((size != 0 && std::fwrite(data, 1, size, file.get()) != size) ||
-            std::fflush(file.get()) != 0) {
-            file.reset();
-            std::error_code ignored;
-            std::filesystem::remove(temporary, ignored);
-            return false;
-        }
+    FilePtr file = create_private_output(temporary);
+    if (!file) return false;
+    PrivateOutputBuffer buffer(file.get());
+    std::ostream output(&buffer);
+    const bool written = write(output) && static_cast<bool>(output.flush());
+    const bool closed = std::fclose(file.release()) == 0;
+    if (!written || !closed) {
+        std::error_code ignored;
+        std::filesystem::remove(temporary, ignored);
+        return false;
     }
 #ifndef _WIN32
     if (chmod(temporary.c_str(), S_IRUSR | S_IWUSR) != 0) {
@@ -275,7 +309,7 @@ bool select_key(const SecureBytes& record,
     return true;
 }
 
-bool spool_input(FILE* source, FILE* spool, std::uint64_t& size,
+bool spool_input(std::istream& source, FILE* spool, std::uint64_t& size,
                  std::array<std::uint8_t, 32>& digest) {
     std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> digest_context(
         EVP_MD_CTX_new(), EVP_MD_CTX_free);
@@ -285,7 +319,7 @@ bool spool_input(FILE* source, FILE* spool, std::uint64_t& size,
     std::array<std::uint8_t, 65536> buffer{};
     size = 0;
     while (true) {
-        const std::size_t count = std::fread(buffer.data(), 1, buffer.size(), source);
+        const std::size_t count = read_chunk(source, buffer.data(), buffer.size());
         if (count != 0) {
             if (size > std::numeric_limits<std::uint64_t>::max() - count ||
                 EVP_DigestUpdate(digest_context.get(), buffer.data(), count) != 1 ||
@@ -296,7 +330,7 @@ bool spool_input(FILE* source, FILE* spool, std::uint64_t& size,
             size += count;
         }
         if (count < buffer.size()) {
-            if (std::ferror(source) != 0) {
+            if (!input_ok(source)) {
                 OPENSSL_cleanse(buffer.data(), buffer.size());
                 return false;
             }
@@ -310,12 +344,13 @@ bool spool_input(FILE* source, FILE* spool, std::uint64_t& size,
            std::fseek(spool, 0, SEEK_SET) == 0;
 }
 
-bool copy_file_stream(FILE* source, FILE* destination) {
+bool copy_file_stream(FILE* source, std::ostream& destination) {
     if (std::fseek(source, 0, SEEK_SET) != 0) return false;
     std::array<std::uint8_t, 65536> buffer{};
     while (true) {
         const std::size_t count = std::fread(buffer.data(), 1, buffer.size(), source);
-        if (count != 0 && std::fwrite(buffer.data(), 1, count, destination) != count) {
+        if (count != 0 && !destination.write(reinterpret_cast<const char*>(buffer.data()),
+                                              static_cast<std::streamsize>(count))) {
             OPENSSL_cleanse(buffer.data(), buffer.size());
             return false;
         }
@@ -328,52 +363,22 @@ bool copy_file_stream(FILE* source, FILE* destination) {
 }
 
 bool commit_cli_output(const std::string& path, FILE* spool) {
-    if (path == "-") return copy_file_stream(spool, stdout) && std::fflush(stdout) == 0;
+    if (path == "-") return copy_file_stream(spool, std::cout) && std::cout.flush();
     if (!prepare_output_directory(path)) return false;
-    const std::filesystem::path destination(path);
-    const std::filesystem::path temporary = path + ".tmp";
-    FilePtr output = create_private_output(temporary);
-    if (!output) return false;
-    if (!copy_file_stream(spool, output.get()) || std::fflush(output.get()) != 0) {
-        output.reset();
-        std::error_code ignored;
-        std::filesystem::remove(temporary, ignored);
-        return false;
-    }
-    output.reset();
-#ifndef _WIN32
-    if (chmod(temporary.c_str(), S_IRUSR | S_IWUSR) != 0) {
-        std::error_code ignored;
-        std::filesystem::remove(temporary, ignored);
-        return false;
-    }
-#endif
-#ifdef _WIN32
-    if (!MoveFileExW(temporary.c_str(), destination.c_str(),
-                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        std::error_code ignored;
-        std::filesystem::remove(temporary, ignored);
-        return false;
-    }
-#else
-    if (std::rename(temporary.c_str(), destination.c_str()) != 0) {
-        std::error_code ignored;
-        std::filesystem::remove(temporary, ignored);
-        return false;
-    }
-#endif
-    return true;
+    return write_file(path, [spool](std::ostream& output) {
+        return copy_file_stream(spool, output);
+    });
 }
 
 bool write_cli_bytes(const std::string& path,
                      const std::uint8_t* data,
                      std::size_t size) {
-    if (path == "-") {
-        return (size == 0 || std::fwrite(data, 1, size, stdout) == size) &&
-               std::fflush(stdout) == 0;
-    }
-    if (!prepare_output_directory(path)) return false;
-    return write_file(path, data, size);
+    const auto write = [data, size](std::ostream& output) {
+        return size == 0 || static_cast<bool>(output.write(
+            reinterpret_cast<const char*>(data), static_cast<std::streamsize>(size)));
+    };
+    if (path == "-") return write(std::cout) && std::cout.flush();
+    return prepare_output_directory(path) && write_file(path, write);
 }
 
 bool load_operation_key(const CommandLineOptions& options, const CipherModule& module,
@@ -387,7 +392,7 @@ bool load_operation_key(const CommandLineOptions& options, const CipherModule& m
     }
     const std::size_t maximum_key_size = header_size + 2 * key_size;
     const bool key_read = options.key_path == "-"
-        ? read_key_stream(stdin, key_record, maximum_key_size)
+        ? read_key_stream(std::cin, key_record, maximum_key_size)
         : read_file(options.key_path, key_record, maximum_key_size);
     if (!key_read || !select_key(key_record, options.mode, key)) {
         std::cerr << "Не удалось прочитать ключ из «" << options.key_path << "».\n";
@@ -439,32 +444,34 @@ int execute_cli(const CommandLineOptions& options, const char* executable_path) 
     }
 
     const auto* api = module.api();
-    FilePtr input_file(options.input_path == "-"
-        ? nullptr : std::fopen(options.input_path.c_str(), "rb"));
-    FILE* input_handle = options.input_path == "-" ? stdin : input_file.get();
-    FilePtr input_spool(std::tmpfile());
+    std::ifstream input_file;
+    std::istream* input = &std::cin;
+    if (options.input_path != "-") {
+        input_file.rdbuf()->pubsetbuf(nullptr, 0);
+        input_file.open(std::filesystem::path(options.input_path), std::ios::binary);
+        input = &input_file;
+    }
+    const bool encrypting = options.mode == OperationMode::ENCRYPT;
+    FilePtr input_spool(encrypting ? std::tmpfile() : nullptr);
     FilePtr output_spool(std::tmpfile());
-    if (input_handle == nullptr || !input_spool || !output_spool) {
+    if (!*input || (encrypting && !input_spool) || !output_spool) {
         std::cerr << "Не удалось открыть входной или временный файл.\n";
         return 1;
     }
-    // Стандартные буферы FILE не содержат неочищаемых копий открытого текста.
-    if (std::setvbuf(input_handle, nullptr, _IONBF, 0) != 0 ||
-        std::setvbuf(input_spool.get(), nullptr, _IONBF, 0) != 0 ||
+    // Временные файлы используют небуферизованные дескрипторы.
+    if ((input_spool && std::setvbuf(input_spool.get(), nullptr, _IONBF, 0) != 0) ||
         std::setvbuf(output_spool.get(), nullptr, _IONBF, 0) != 0) {
         std::cerr << "Не удалось настроить двоичные потоки.\n";
         return 1;
     }
     std::uint64_t input_size = 0;
     std::array<std::uint8_t, 32> input_digest{};
-    if (options.mode == OperationMode::ENCRYPT &&
-        !spool_input(input_handle, input_spool.get(), input_size, input_digest)) {
+    if (encrypting &&
+        !spool_input(*input, input_spool.get(), input_size, input_digest)) {
         std::cerr << "Не удалось подготовить входные данные для шифрования.\n";
         return 1;
     }
-    FILE* transform_input = options.mode == OperationMode::ENCRYPT
-        ? input_spool.get() : input_handle;
-    FileStreamContext transform_context{transform_input, output_spool.get()};
+    FileStreamContext transform_context{input, input_spool.get(), output_spool.get()};
     const ConstBuffer key_buffer{encryption_key.data(), encryption_key.size()};
     const bool transformed = options.mode == OperationMode::ENCRYPT
         ? api->encrypt_stream(key_buffer, input_size, input_digest.data(),
