@@ -95,6 +95,14 @@ bool check_stream_round_trip(const CipherModuleApi* api,
         std::cerr << "Ошибка потокового расшифрования, длина " << input_size << '\n';
         return false;
     }
+    auto truncated = ciphertext;
+    truncated.pop_back();
+    MemoryStream incomplete{&truncated, 0, {}};
+    if (api->decrypt_stream(decryption_key_buffer, read_memory_stream,
+                            write_memory_stream, &incomplete) != CIPHER_MODULE_STATUS_ERROR) {
+        std::cerr << "Модуль принял незавершённый шифротекст.\n";
+        return false;
+    }
     std::cout << "[OK] Потоковая обработка: " << input_size << " байт\n";
     return true;
 }

@@ -40,7 +40,7 @@ public:
     bool read_exact(std::uint8_t* destination, std::size_t size) {
         std::size_t copied = 0;
         while (copied < size) {
-            if (position_ == available_ && !refill()) return false;
+            if (position_ == available_ && (!refill() || available_ == 0)) return false;
             const std::size_t chunk = std::min(size - copied, available_ - position_);
             std::copy_n(buffer_.begin() + static_cast<std::ptrdiff_t>(position_), chunk,
                         destination + copied);
