@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <filesystem>
 #include <array>
+#include <chrono>
+#include <future>
 #include <cstdio>
 #include <iostream>
 #include <limits>
@@ -508,6 +510,15 @@ std::string read_menu_path(const std::string& prompt, const std::string& default
     return path;
 }
 
+template <typename Operation>
+bool run_menu_operation(Operation operation) {
+    auto task = std::async(std::launch::async, operation);
+    while (task.wait_for(std::chrono::seconds(1)) == std::future_status::timeout) {
+        std::cout << "Обработка продолжается...\n" << std::flush;
+    }
+    return task.get();
+}
+
 bool confirm_file_paths(const CommandLineOptions& options) {
     std::error_code error;
     if (!std::filesystem::is_regular_file(options.input_path, error)) {
@@ -625,7 +636,7 @@ int run_interactive_menu(const char* executable_path) {
                 options.save_key_path = read_menu_path(
                     "Куда сохранить пару ключей", default_key_path);
                 if (!std::cin) return 1;
-                if (execute_cli(options, executable_path) == 0) {
+                if (run_menu_operation([&] { return execute_cli(options, executable_path) == 0; })) {
                     std::cout << "Пара ключей сохранена в «"
                               << options.save_key_path << "».\n";
                 }
@@ -674,7 +685,9 @@ int run_interactive_menu(const char* executable_path) {
                 key_options.mode = OperationMode::GENERATE_KEY;
                 key_options.mode_set = true;
                 key_options.save_key_path = options.key_path;
-                if (execute_cli(key_options, executable_path) != 0) continue;
+                if (!run_menu_operation([&] { return execute_cli(key_options, executable_path) == 0; })) {
+                    continue;
+                }
                 std::cout << "Для шифрования автоматически создана пара ключей.\n";
             } else if (!key_exists) {
                 std::cerr << "Файл ключей не найден. Сначала выполните шифрование или создайте пару ключей.\n";
@@ -695,7 +708,9 @@ int run_interactive_menu(const char* executable_path) {
                 }
 
                 SecureBytes result;
-                if (!transform_text(options, executable_path, bytes, result)) continue;
+                if (!run_menu_operation([&] {
+                        return transform_text(options, executable_path, bytes, result);
+                    })) continue;
                 if (encrypting) {
                     constexpr char digits[] = "0123456789ABCDEF";
                     std::cout << "Шифротекст (HEX): ";
@@ -713,7 +728,7 @@ int run_interactive_menu(const char* executable_path) {
                 continue;
             }
 
-            if (execute_cli(options, executable_path) == 0) {
+            if (run_menu_operation([&] { return execute_cli(options, executable_path) == 0; })) {
                 std::cout << "Результат записан в «" << options.output_path << "».\n";
             }
         }

@@ -37,7 +37,8 @@ set_target_properties(cipher_hill PROPERTIES
 )
 
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
-target_link_libraries(encryption_rgr PRIVATE OpenSSL::Crypto)
+find_package(Threads REQUIRED)
+target_link_libraries(encryption_rgr PRIVATE OpenSSL::Crypto Threads::Threads)
 target_link_libraries(cipher_hill PRIVATE OpenSSL::Crypto)
 
 add_library(cipher_elgamal SHARED
