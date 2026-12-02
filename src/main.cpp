@@ -374,6 +374,26 @@ bool write_cli_bytes(const std::string& path,
     return write_file(path, data, size);
 }
 
+bool load_operation_key(const CommandLineOptions& options, const CipherModule& module,
+                        SecureBytes& key) {
+    SecureBytes key_record;
+    const std::size_t key_size = module.api()->get_algorithm_info()->key_size;
+    constexpr std::size_t header_size = KEY_PAIR_MAGIC.size() + 2 * sizeof(std::uint64_t);
+    if (key_size > (std::numeric_limits<std::size_t>::max() - header_size) / 2) {
+        std::cerr << "Библиотека указала недопустимую длину ключа.\n";
+        return false;
+    }
+    const std::size_t maximum_key_size = header_size + 2 * key_size;
+    const bool key_read = options.key_path == "-"
+        ? read_key_stream(stdin, key_record, maximum_key_size)
+        : read_file(options.key_path, key_record, maximum_key_size);
+    if (!key_read || !select_key(key_record, options.mode, key)) {
+        std::cerr << "Не удалось прочитать ключ из «" << options.key_path << "».\n";
+        return false;
+    }
+    return true;
+}
+
 int execute_cli(const CommandLineOptions& options, const char* executable_path) {
     std::string path_error;
     if (!validate_file_paths(options, path_error)) {
@@ -413,23 +433,7 @@ int execute_cli(const CommandLineOptions& options, const char* executable_path) 
         }
         if (options.mode == OperationMode::GENERATE_KEY) return 0;
     } else {
-        SecureBytes key_record;
-        VectorCleanser key_record_cleanser{key_record};
-        const std::size_t key_size = module.api()->get_algorithm_info()->key_size;
-        constexpr std::size_t KEY_HEADER_SIZE = 24;
-        if (key_size > (std::numeric_limits<std::size_t>::max() - KEY_HEADER_SIZE) / 2) {
-            std::cerr << "Библиотека указала недопустимую длину ключа.\n";
-            return 1;
-        }
-        const std::size_t maximum_key_size = KEY_HEADER_SIZE + 2 * key_size;
-        const bool key_read = options.key_path == "-"
-            ? read_key_stream(stdin, key_record, maximum_key_size)
-            : read_file(options.key_path, key_record, maximum_key_size);
-        if (!key_read ||
-            !select_key(key_record, options.mode, encryption_key)) {
-            std::cerr << "Не удалось прочитать ключ из «" << options.key_path << "».\n";
-            return 1;
-        }
+        if (!load_operation_key(options, module, encryption_key)) return 1;
     }
 
     const auto* api = module.api();
@@ -504,6 +508,59 @@ std::string read_menu_path(const std::string& prompt, const std::string& default
     return path;
 }
 
+int hex_digit(char value) {
+    if (value >= '0' && value <= '9') return value - '0';
+    if (value >= 'a' && value <= 'f') return value - 'a' + 10;
+    if (value >= 'A' && value <= 'F') return value - 'A' + 10;
+    return -1;
+}
+
+bool decode_hex(const std::string& text, SecureBytes& bytes) {
+    if (text.empty() || text.size() % 2 != 0) return false;
+    bytes.reserve(text.size() / 2);
+    for (std::size_t index = 0; index < text.size(); index += 2) {
+        const int high = hex_digit(text[index]);
+        const int low = hex_digit(text[index + 1]);
+        if (high < 0 || low < 0) return false;
+        bytes.push_back(static_cast<std::uint8_t>(16 * high + low));
+    }
+    return true;
+}
+
+bool transform_text(const CommandLineOptions& options, const char* executable_path,
+                    const SecureBytes& bytes, SecureBytes& result) {
+    const Cipher cipher = options.algorithm == "hill" ? Cipher::HILL : Cipher::ELGAMAL;
+    CipherModule module;
+    std::string error;
+    if (!module.load(module_path(cipher, executable_path).string(), error)) {
+        std::cerr << "Не удалось загрузить модуль алгоритма: " << error << '\n';
+        return false;
+    }
+    SecureBytes key;
+    if (!load_operation_key(options, module, key)) return false;
+
+    const auto* api = module.api();
+    const bool encrypting = options.mode == OperationMode::ENCRYPT;
+    const int operation = encrypting ? CIPHER_OPERATION_ENCRYPT : CIPHER_OPERATION_DECRYPT;
+    const std::size_t capacity = api->get_output_size(bytes.size(), operation);
+    if (capacity == 0) {
+        std::cerr << "Недопустимый размер входных данных.\n";
+        return false;
+    }
+    result.resize(capacity);
+    MutBuffer output{result.data(), result.size()};
+    const ConstBuffer key_buffer{key.data(), key.size()};
+    const ConstBuffer input{bytes.data(), bytes.size()};
+    const int status = encrypting ? api->encrypt(key_buffer, input, &output)
+                                  : api->decrypt(key_buffer, input, &output);
+    if (status != CIPHER_MODULE_STATUS_OK) {
+        std::cerr << "Не удалось обработать текст. Проверьте ключ и входные данные.\n";
+        return false;
+    }
+    result.resize(output.size);
+    return true;
+}
+
 int run_interactive_menu(const char* executable_path) {
     while (true) {
         std::cout << "\nПрограмма шифрования и расшифрования\n"
@@ -524,15 +581,17 @@ int run_interactive_menu(const char* executable_path) {
                       << (algorithm_choice == 1 ? "Хилла" : "Эль-Гамаля") << "\n"
                       << "1. Зашифровать файл\n"
                       << "2. Расшифровать файл\n"
-                      << "3. Создать пару ключей\n"
+                      << "3. Зашифровать текст\n"
+                      << "4. Расшифровать текст\n"
+                      << "5. Создать пару ключей\n"
                       << "0. Назад\n";
-            const int operation_choice = read_menu_choice(0, 3);
+            const int operation_choice = read_menu_choice(0, 5);
             if (operation_choice < 0) return 1;
             if (operation_choice == 0) break;
 
             CommandLineOptions options;
             options.algorithm = algorithm;
-            if (operation_choice == 3) {
+            if (operation_choice == 5) {
                 options.mode = OperationMode::GENERATE_KEY;
                 options.mode_set = true;
                 options.save_key_path = read_menu_path(
@@ -544,28 +603,31 @@ int run_interactive_menu(const char* executable_path) {
                 continue;
             }
 
-            options.mode = operation_choice == 1
-                ? OperationMode::ENCRYPT : OperationMode::DECRYPT;
+            const bool text_mode = operation_choice == 3 || operation_choice == 4;
+            const bool encrypting = operation_choice == 1 || operation_choice == 3;
+            options.mode = encrypting ? OperationMode::ENCRYPT : OperationMode::DECRYPT;
             options.mode_set = true;
             options.key_path = read_menu_path("Файл пары ключей", default_key_path);
             if (options.key_path == "-") {
                 std::cerr << "В меню укажите путь к файлу ключей.\n";
                 continue;
             }
-            options.input_path = read_menu_path(
-                operation_choice == 1 ? "Файл с исходными данными" : "Файл с шифротекстом",
-                operation_choice == 1 ? "input.txt" : "encrypted.bin");
-            options.output_path = read_menu_path(
-                "Файл для результата",
-                operation_choice == 1 ? "encrypted.bin" : "decrypted.bin");
-            std::string path_error;
-            if (options.input_path == "-" || options.output_path == "-") {
-                std::cerr << "В меню укажите пути к входному и выходному файлам.\n";
-                continue;
-            }
-            if (!validate_file_paths(options, path_error)) {
-                std::cerr << path_error << '\n';
-                continue;
+            if (!text_mode) {
+                options.input_path = read_menu_path(
+                    operation_choice == 1 ? "Файл с исходными данными" : "Файл с шифротекстом",
+                    operation_choice == 1 ? "input.txt" : "encrypted.bin");
+                options.output_path = read_menu_path(
+                    "Файл для результата",
+                    operation_choice == 1 ? "encrypted.bin" : "decrypted.bin");
+                std::string path_error;
+                if (options.input_path == "-" || options.output_path == "-") {
+                    std::cerr << "В меню укажите пути к входному и выходному файлам.\n";
+                    continue;
+                }
+                if (!validate_file_paths(options, path_error)) {
+                    std::cerr << path_error << '\n';
+                    continue;
+                }
             }
             std::error_code filesystem_error;
             const bool key_exists = std::filesystem::exists(options.key_path, filesystem_error);
@@ -574,7 +636,7 @@ int run_interactive_menu(const char* executable_path) {
                           << filesystem_error.message() << '\n';
                 continue;
             }
-            if (operation_choice == 1 && !key_exists) {
+            if (encrypting && !key_exists) {
                 CommandLineOptions key_options;
                 key_options.algorithm = algorithm;
                 key_options.mode = OperationMode::GENERATE_KEY;
@@ -584,6 +646,38 @@ int run_interactive_menu(const char* executable_path) {
                 std::cout << "Для шифрования автоматически создана пара ключей.\n";
             } else if (!key_exists) {
                 std::cerr << "Файл ключей не найден. Сначала выполните шифрование или создайте пару ключей.\n";
+                continue;
+            }
+
+            if (text_mode) {
+                std::cout << (encrypting ? "Введите исходный текст: "
+                                        : "Введите шифротекст в HEX: ");
+                std::string line;
+                if (!std::getline(std::cin, line)) return 1;
+                SecureBytes bytes;
+                if (encrypting) {
+                    bytes.assign(line.begin(), line.end());
+                } else if (!decode_hex(line, bytes)) {
+                    std::cerr << "Введите пары шестнадцатеричных цифр без пробелов.\n";
+                    continue;
+                }
+
+                SecureBytes result;
+                if (!transform_text(options, executable_path, bytes, result)) continue;
+                if (encrypting) {
+                    constexpr char digits[] = "0123456789ABCDEF";
+                    std::cout << "Шифротекст (HEX): ";
+                    for (const std::uint8_t byte : result) {
+                        std::cout << digits[byte >> 4] << digits[byte & 15];
+                    }
+                } else {
+                    std::cout << "Исходный текст: ";
+                    if (!result.empty()) {
+                        std::cout.write(reinterpret_cast<const char*>(result.data()),
+                                        static_cast<std::streamsize>(result.size()));
+                    }
+                }
+                std::cout << '\n';
                 continue;
             }
 
