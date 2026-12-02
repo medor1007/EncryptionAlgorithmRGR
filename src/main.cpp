@@ -508,6 +508,34 @@ std::string read_menu_path(const std::string& prompt, const std::string& default
     return path;
 }
 
+bool confirm_file_paths(const CommandLineOptions& options) {
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(options.input_path, error)) {
+        std::cerr << "Входной файл «" << options.input_path
+                  << "» не найден или недоступен.\n";
+        return false;
+    }
+
+    const auto status = std::filesystem::status(options.output_path, error);
+    if (error && error != std::errc::no_such_file_or_directory) {
+        std::cerr << "Не удалось проверить путь результата «" << options.output_path
+                  << "»: " << error.message() << ".\n";
+        return false;
+    }
+    if (std::filesystem::is_regular_file(status)) return true;
+    if (std::filesystem::exists(status)) {
+        std::cerr << "Укажите имя обычного файла для результата.\n";
+        return false;
+    }
+
+    std::cout << "Файл «" << options.output_path << "» отсутствует.\n"
+              << "Создать его и отсутствующие каталоги?\n"
+              << "1. Создать\n0. Отменить\n";
+    if (read_menu_choice(0, 1) == 1) return true;
+    std::cout << "Операция отменена.\n";
+    return false;
+}
+
 int hex_digit(char value) {
     if (value >= '0' && value <= '9') return value - '0';
     if (value >= 'a' && value <= 'f') return value - 'a' + 10;
@@ -596,6 +624,7 @@ int run_interactive_menu(const char* executable_path) {
                 options.mode_set = true;
                 options.save_key_path = read_menu_path(
                     "Куда сохранить пару ключей", default_key_path);
+                if (!std::cin) return 1;
                 if (execute_cli(options, executable_path) == 0) {
                     std::cout << "Пара ключей сохранена в «"
                               << options.save_key_path << "».\n";
@@ -608,6 +637,7 @@ int run_interactive_menu(const char* executable_path) {
             options.mode = encrypting ? OperationMode::ENCRYPT : OperationMode::DECRYPT;
             options.mode_set = true;
             options.key_path = read_menu_path("Файл пары ключей", default_key_path);
+            if (!std::cin) return 1;
             if (options.key_path == "-") {
                 std::cerr << "В меню укажите путь к файлу ключей.\n";
                 continue;
@@ -619,6 +649,7 @@ int run_interactive_menu(const char* executable_path) {
                 options.output_path = read_menu_path(
                     "Файл для результата",
                     operation_choice == 1 ? "encrypted.bin" : "decrypted.bin");
+                if (!std::cin) return 1;
                 std::string path_error;
                 if (options.input_path == "-" || options.output_path == "-") {
                     std::cerr << "В меню укажите пути к входному и выходному файлам.\n";
@@ -628,6 +659,7 @@ int run_interactive_menu(const char* executable_path) {
                     std::cerr << path_error << '\n';
                     continue;
                 }
+                if (!confirm_file_paths(options)) continue;
             }
             std::error_code filesystem_error;
             const bool key_exists = std::filesystem::exists(options.key_path, filesystem_error);
