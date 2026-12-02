@@ -19,6 +19,8 @@ add_executable(encryption_rgr
     src/core/dynamic_library.cpp
     src/core/cipher_module.cpp
     src/core/command_line.cpp
+    src/core/interactive_menu.cpp
+    src/core/operations.cpp
     src/core/password_auth.cpp
 )
 set_target_properties(encryption_rgr PROPERTIES
