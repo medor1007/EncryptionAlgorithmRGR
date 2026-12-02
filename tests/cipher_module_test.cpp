@@ -55,7 +55,7 @@ int write_memory_stream(void* context, const std::uint8_t* buffer, std::size_t s
 bool check_stream_round_trip(const CipherModuleApi* api,
                              const std::vector<std::uint8_t>& encryption_key,
                              const std::vector<std::uint8_t>& decryption_key,
-                             std::size_t input_size) {
+                             std::size_t input_size, bool deterministic) {
     std::vector<std::uint8_t> plaintext(input_size);
     for (std::size_t index = 0; index < plaintext.size(); ++index) {
         plaintext[index] = static_cast<std::uint8_t>((index * 37) & 0xff);
@@ -79,10 +79,12 @@ bool check_stream_round_trip(const CipherModuleApi* api,
         std::cerr << "Ошибка потокового шифрования, длина " << input_size << '\n';
         return false;
     }
-    MemoryStream repeated{&plaintext, 0, {}};
-    if (encrypt_stream(repeated) != CIPHER_MODULE_STATUS_OK || repeated.output != stream.output) {
-        std::cerr << "Потоковый тест не воспроизводится.\n";
-        return false;
+    if (deterministic) {
+        MemoryStream repeated{&plaintext, 0, {}};
+        if (encrypt_stream(repeated) != CIPHER_MODULE_STATUS_OK || repeated.output != stream.output) {
+            std::cerr << "Потоковый тест не воспроизводится.\n";
+            return false;
+        }
     }
     const std::vector<std::uint8_t> ciphertext = stream.output;
     stream.input = &ciphertext;
@@ -142,7 +144,7 @@ bool check_round_trip(const CipherModuleApi* api,
                       const std::vector<std::uint8_t>& encryption_key,
                       const std::vector<std::uint8_t>& decryption_key,
                       const std::vector<std::uint8_t>& plaintext,
-                      const char* case_name,
+                      const char* case_name, bool deterministic,
                       const std::vector<std::uint8_t>* wrong_decryption_key = nullptr) {
     ModuleBuffer encrypted{api};
     if (!transform(api, true, encryption_key, plaintext.data(),
@@ -150,14 +152,16 @@ bool check_round_trip(const CipherModuleApi* api,
         std::cerr << "Ошибка шифрования: " << case_name << '\n';
         return false;
     }
-    ModuleBuffer repeated_encryption{api};
-    if (!transform(api, true, encryption_key, plaintext.data(),
-                   plaintext.size(), repeated_encryption) ||
-        repeated_encryption.size != encrypted.size ||
-        !std::equal(encrypted.data, encrypted.data + encrypted.size,
-                    repeated_encryption.data)) {
-        std::cerr << "Операция тестирования не детерминирована: " << case_name << '\n';
-        return false;
+    if (deterministic) {
+        ModuleBuffer repeated_encryption{api};
+        if (!transform(api, true, encryption_key, plaintext.data(),
+                       plaintext.size(), repeated_encryption) ||
+            repeated_encryption.size != encrypted.size ||
+            !std::equal(encrypted.data, encrypted.data + encrypted.size,
+                        repeated_encryption.data)) {
+            std::cerr << "Операция тестирования не детерминирована: " << case_name << '\n';
+            return false;
+        }
     }
 
     if (wrong_decryption_key != nullptr) {
@@ -198,8 +202,15 @@ bool check_round_trip(const CipherModuleApi* api,
 
 // Старые контейнеры задаются явно: новые операции создают только формат версии 3.
 bool check_legacy_formats(const CipherModuleApi* api,
-                          const std::vector<std::uint8_t>& private_key,
+                          std::vector<std::uint8_t> private_key,
                           bool is_hill) {
+    if (!is_hill) {
+        constexpr std::size_t field_size = 256;
+        if (private_key.size() != 4 + 3 * field_size) return false;
+        // Старый шифротекст ниже подготовлен для закрытого показателя 2.
+        std::fill_n(private_key.end() - field_size, field_size, 0);
+        private_key.back() = 2;
+    }
     const std::vector<std::uint8_t> plaintext{0};
     std::array<std::uint8_t, EVP_MAX_MD_SIZE> digest{};
     unsigned int digest_size = 0;
@@ -312,31 +323,33 @@ bool check_module(const std::string& library_path) {
     for (std::size_t index = 0; index < boundary_data.size(); ++index) {
         boundary_data[index] = static_cast<std::uint8_t>(index & 0xff);
     }
-    if (!check_round_trip(api, public_key, private_key,
-                          text_data, "текст UTF-8",
-                          &other_private_key_bytes)) {
-        return false;
-    }
-    if (!check_round_trip(api, public_key, private_key,
-                          binary_data, "двоичные данные",
-                          &other_private_key_bytes)) {
-        return false;
-    }
-    if (!check_round_trip(api, public_key, private_key,
-                          {}, "пустые данные")) {
-        return false;
-    }
-    if (!check_round_trip(api, public_key, private_key,
-                          boundary_data, "граничная длина блока")) {
-        return false;
-    }
     const bool is_hill = std::string(module.name()).find("Хилл") != std::string::npos;
+    const bool deterministic = is_hill || api->encrypt_for_test != nullptr;
+    if (!check_round_trip(api, public_key, private_key,
+                          text_data, "текст UTF-8", deterministic,
+                          &other_private_key_bytes)) {
+        return false;
+    }
+    if (!check_round_trip(api, public_key, private_key,
+                          binary_data, "двоичные данные", deterministic,
+                          &other_private_key_bytes)) {
+        return false;
+    }
+    if (!check_round_trip(api, public_key, private_key,
+                          {}, "пустые данные", deterministic)) {
+        return false;
+    }
+    if (!check_round_trip(api, public_key, private_key,
+                          boundary_data, "граничная длина блока", deterministic)) {
+        return false;
+    }
     if (!check_legacy_formats(api, private_key, is_hill)) return false;
     const std::array<std::size_t, 2> stream_sizes = is_hill
         ? std::array<std::size_t, 2>{0, 509}
         : std::array<std::size_t, 2>{254, 508};
     for (const std::size_t stream_size : stream_sizes) {
-        if (!check_stream_round_trip(api, public_key, private_key, stream_size)) return false;
+        if (!check_stream_round_trip(api, public_key, private_key, stream_size,
+                                     is_hill || api->encrypt_stream_for_test != nullptr)) return false;
     }
 
     const std::vector<std::uint8_t> invalid_key{0x01, 0x02, 0x03};

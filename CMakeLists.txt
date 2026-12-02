@@ -77,8 +77,15 @@ enable_strict_warnings(cipher_elgamal)
 
 include(CTest)
 if(BUILD_TESTING)
-    target_compile_definitions(cipher_hill PRIVATE CIPHER_MODULE_TESTING)
-    target_compile_definitions(cipher_elgamal PRIVATE CIPHER_MODULE_TESTING)
+    add_library(cipher_elgamal_test SHARED src/ciphers/elgamal/elgamal_module.cpp)
+    target_include_directories(cipher_elgamal_test PRIVATE include)
+    target_compile_definitions(cipher_elgamal_test PRIVATE CIPHER_MODULE_BUILD CIPHER_MODULE_TESTING)
+    target_link_libraries(cipher_elgamal_test PRIVATE OpenSSL::Crypto)
+    set_target_properties(cipher_elgamal_test PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${APP_RUNTIME_DIRECTORY}/test-modules"
+        RUNTIME_OUTPUT_DIRECTORY "${APP_RUNTIME_DIRECTORY}/test-modules"
+    )
+    enable_strict_warnings(cipher_elgamal_test)
 
     add_executable(crypto_tests
         tests/cipher_module_test.cpp
@@ -89,16 +96,17 @@ if(BUILD_TESTING)
         include
         src
     )
+    target_compile_definitions(crypto_tests PRIVATE CIPHER_MODULE_TESTING)
     enable_strict_warnings(crypto_tests)
     target_link_libraries(crypto_tests PRIVATE OpenSSL::Crypto)
     if(UNIX AND NOT APPLE)
         target_link_libraries(crypto_tests PRIVATE ${CMAKE_DL_LIBS})
     endif()
-    add_dependencies(crypto_tests cipher_hill cipher_elgamal)
+    add_dependencies(crypto_tests cipher_hill cipher_elgamal_test)
     add_test(NAME cipher_modules_round_trip
         COMMAND crypto_tests
             $<TARGET_FILE:cipher_hill>
-            $<TARGET_FILE:cipher_elgamal>
+            $<TARGET_FILE:cipher_elgamal_test>
     )
     set_tests_properties(cipher_modules_round_trip PROPERTIES TIMEOUT 120)
 

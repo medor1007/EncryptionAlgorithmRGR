@@ -455,14 +455,12 @@ int decrypt_impl(const std::uint8_t* key,
     return 1;
 }
 
-int generate_keys_alloc(const std::uint8_t* parameters,
-                        std::size_t parameters_size,
-                        std::uint8_t** encryption_key,
+int generate_keys_alloc(std::uint8_t** encryption_key,
                         std::size_t* encryption_key_size,
                         std::uint8_t** decryption_key,
                         std::size_t* decryption_key_size) noexcept {
     try {
-        return generate_keys_impl(parameters, parameters_size, encryption_key,
+        return generate_keys_impl(nullptr, 0, encryption_key,
                                   encryption_key_size, decryption_key,
                                   decryption_key_size);
     } catch (...) {
@@ -812,7 +810,8 @@ extern "C" CIPHER_MODULE_EXPORT int generate_keys(
     const std::uint8_t* parameters, std::size_t parameters_size,
     std::uint8_t** encryption_key, std::size_t* encryption_key_size,
     std::uint8_t** decryption_key, std::size_t* decryption_key_size) {
-    return generate_keys_alloc(parameters, parameters_size, encryption_key,
+    if (parameters != nullptr || parameters_size != 0) return CIPHER_MODULE_STATUS_ERROR;
+    return generate_keys_alloc(encryption_key,
                                encryption_key_size, decryption_key,
                                decryption_key_size) != 0
         ? CIPHER_MODULE_STATUS_OK : CIPHER_MODULE_STATUS_ERROR;
