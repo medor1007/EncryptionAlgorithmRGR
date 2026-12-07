@@ -26,10 +26,10 @@ int read_menu_choice(int minimum, int maximum) {
     }
 }
 
-std::string read_menu_path(const std::string& prompt, const std::string& default_path) {
-    std::cout << prompt << " [" << default_path << "]: ";
+std::string read_menu_path(const std::string& prompt) {
+    std::cout << prompt << ": ";
     std::string path;
-    if (!std::getline(std::cin, path) || path.empty()) return default_path;
+    std::getline(std::cin, path);
     return path;
 }
 
@@ -99,13 +99,9 @@ int run_interactive_menu(const char* executable_path) {
                   << "0. Выход\n";
         const int algorithm_choice = read_menu_choice(0, 2);
         if (algorithm_choice < 0) return 1;
-        if (algorithm_choice == 0) {
-            std::cout << "Вы вышли из программы.\n";
-            return 0;
-        }
+        if (algorithm_choice == 0) return 0;
 
         const std::string algorithm = algorithm_choice == 1 ? "hill" : "elgamal";
-        const std::string default_key_path = "keys/" + algorithm + ".keys.bin";
         while (true) {
             std::cout << "\nВыбран шифр: "
                       << (algorithm_choice == 1 ? "Хилла" : "Эль-Гамаля") << "\n"
@@ -124,9 +120,12 @@ int run_interactive_menu(const char* executable_path) {
             if (operation_choice == 5) {
                 options.mode = OperationMode::GENERATE_KEY;
                 options.mode_set = true;
-                options.save_key_path = read_menu_path(
-                    "Куда сохранить пару ключей", default_key_path);
+                options.save_key_path = read_menu_path("Куда сохранить пару ключей");
                 if (!std::cin) return 1;
+                if (options.save_key_path.empty() || options.save_key_path == "-") {
+                    std::cerr << "В меню укажите путь к файлу ключей.\n";
+                    continue;
+                }
                 if (run_menu_operation([&] { return execute_cli(options, executable_path) == 0; })) {
                     std::cout << "Пара ключей сохранена в «"
                               << options.save_key_path << "».\n";
@@ -138,22 +137,25 @@ int run_interactive_menu(const char* executable_path) {
             const bool encrypting = operation_choice == 1 || operation_choice == 3;
             options.mode = encrypting ? OperationMode::ENCRYPT : OperationMode::DECRYPT;
             options.mode_set = true;
-            options.key_path = read_menu_path("Файл пары ключей", default_key_path);
+            options.key_path = read_menu_path("Файл ключа");
             if (!std::cin) return 1;
-            if (options.key_path == "-") {
+            if (options.key_path.empty() || options.key_path == "-") {
                 std::cerr << "В меню укажите путь к файлу ключей.\n";
+                continue;
+            }
+            std::error_code filesystem_error;
+            if (!std::filesystem::is_regular_file(options.key_path, filesystem_error)) {
+                std::cerr << "Файл ключа не найден или недоступен.\n";
                 continue;
             }
             if (!text_mode) {
                 options.input_path = read_menu_path(
-                    operation_choice == 1 ? "Файл с исходными данными" : "Файл с шифротекстом",
-                    operation_choice == 1 ? "input.txt" : "encrypted.bin");
-                options.output_path = read_menu_path(
-                    "Файл для результата",
-                    operation_choice == 1 ? "encrypted.bin" : "decrypted.bin");
+                    encrypting ? "Файл с исходными данными" : "Файл с шифротекстом");
+                options.output_path = read_menu_path("Файл для результата");
                 if (!std::cin) return 1;
                 std::string path_error;
-                if (options.input_path == "-" || options.output_path == "-") {
+                if (options.input_path.empty() || options.input_path == "-" ||
+                    options.output_path.empty() || options.output_path == "-") {
                     std::cerr << "В меню укажите пути к входному и выходному файлам.\n";
                     continue;
                 }
@@ -163,28 +165,6 @@ int run_interactive_menu(const char* executable_path) {
                 }
                 if (!confirm_file_paths(options)) continue;
             }
-            std::error_code filesystem_error;
-            const bool key_exists = std::filesystem::exists(options.key_path, filesystem_error);
-            if (filesystem_error) {
-                std::cerr << "Не удалось проверить файл ключей: "
-                          << filesystem_error.message() << '\n';
-                continue;
-            }
-            if (encrypting && !key_exists) {
-                CommandLineOptions key_options;
-                key_options.algorithm = algorithm;
-                key_options.mode = OperationMode::GENERATE_KEY;
-                key_options.mode_set = true;
-                key_options.save_key_path = options.key_path;
-                if (!run_menu_operation([&] { return execute_cli(key_options, executable_path) == 0; })) {
-                    continue;
-                }
-                std::cout << "Для шифрования автоматически создана пара ключей.\n";
-            } else if (!key_exists) {
-                std::cerr << "Файл ключей не найден. Сначала выполните шифрование или создайте пару ключей.\n";
-                continue;
-            }
-
             if (text_mode) {
                 std::cout << (encrypting ? "Введите исходный текст: "
                                         : "Введите шифротекст в HEX: ");
