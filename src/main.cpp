@@ -42,10 +42,7 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     try {
-        if (!authenticate_user()) {
-            std::cerr << "Доступ к программе закрыт.\n";
-            return 1;
-        }
+        if (!authenticate_user()) return 1;
         if (options.menu) return run_interactive_menu(executable_path);
         return execute_cli(options, executable_path);
     } catch (const std::exception& exception) {

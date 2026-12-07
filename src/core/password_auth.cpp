@@ -19,8 +19,21 @@ bool authenticate_user() {
     }
 
     std::cerr << "Введите пароль: ";
+    const std::string expected_password = "640504";
     std::string password;
-    const bool accepted = std::getline(terminal, password) && password == "640504";
+    const char* error = nullptr;
+    if (!std::getline(terminal, password)) {
+        error = "Не удалось прочитать пароль.";
+    } else if (password.size() < expected_password.size()) {
+        error = "Пароль слишком короткий.";
+    } else if (password.size() > expected_password.size()) {
+        error = "Пароль слишком длинный.";
+    } else if (password != expected_password) {
+        error = "Введён неверный пароль.";
+    }
+
     OPENSSL_cleanse(password.data(), password.size());
-    return accepted;
+    if (error == nullptr) return true;
+    std::cerr << error << '\n';
+    return false;
 }
