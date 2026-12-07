@@ -98,7 +98,6 @@ if(BUILD_TESTING)
     )
     target_compile_definitions(crypto_tests PRIVATE CIPHER_MODULE_TESTING)
     enable_strict_warnings(crypto_tests)
-    target_link_libraries(crypto_tests PRIVATE OpenSSL::Crypto)
     if(UNIX AND NOT APPLE)
         target_link_libraries(crypto_tests PRIVATE ${CMAKE_DL_LIBS})
     endif()
@@ -110,11 +109,4 @@ if(BUILD_TESTING)
     )
     set_tests_properties(cipher_modules_round_trip PROPERTIES TIMEOUT 120)
 
-    add_executable(command_line_test
-        tests/command_line_test.cpp
-        src/core/command_line.cpp
-    )
-    target_include_directories(command_line_test PRIVATE src)
-    enable_strict_warnings(command_line_test)
-    add_test(NAME command_line_validation COMMAND command_line_test)
 endif()

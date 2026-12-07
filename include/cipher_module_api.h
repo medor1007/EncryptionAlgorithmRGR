@@ -18,7 +18,7 @@
 extern "C" {
 #endif
 
-#define CIPHER_MODULE_ABI_VERSION 5u
+#define CIPHER_MODULE_ABI_VERSION 6u
 
 typedef struct ConstBuffer {
     const uint8_t* data;
@@ -71,7 +71,6 @@ typedef struct CipherModuleApi {
     void (*free_buffer)(uint8_t* buffer, size_t buffer_size);
     int (*encrypt_stream)(ConstBuffer key,
                           uint64_t input_size,
-                          const uint8_t* input_digest,
                           CipherReadCallback read_callback,
                           CipherWriteCallback write_callback,
                           void* context);
@@ -91,14 +90,12 @@ typedef struct CipherModuleApi {
                             MutBuffer* output);
     int (*encrypt_stream_for_test)(ConstBuffer key,
                                    uint64_t input_size,
-                                   const uint8_t* input_digest,
                                    uint32_t deterministic_exponent,
                                    CipherReadCallback read_callback,
                                    CipherWriteCallback write_callback,
                                    void* context);
 } CipherModuleApi;
 
-typedef const CipherModuleApi* (*GetCipherModuleApi)(void);
 
 CIPHER_MODULE_EXPORT const AlgorithmInfo* get_algorithm_info(void);
 CIPHER_MODULE_EXPORT size_t get_output_size(size_t input_size, int operation_type);
@@ -117,7 +114,6 @@ CIPHER_MODULE_EXPORT int decrypt(ConstBuffer key,
 CIPHER_MODULE_EXPORT void free_buffer(uint8_t* buffer, size_t buffer_size);
 CIPHER_MODULE_EXPORT int encrypt_stream(ConstBuffer key,
                                         uint64_t input_size,
-                                        const uint8_t* input_digest,
                                         CipherReadCallback read_callback,
                                         CipherWriteCallback write_callback,
                                         void* context);
@@ -138,13 +134,11 @@ CIPHER_MODULE_EXPORT int encrypt_for_test(ConstBuffer key,
                                           MutBuffer* output);
 CIPHER_MODULE_EXPORT int encrypt_stream_for_test(ConstBuffer key,
                                                  uint64_t input_size,
-                                                 const uint8_t* input_digest,
                                                  uint32_t deterministic_exponent,
                                                  CipherReadCallback read_callback,
                                                  CipherWriteCallback write_callback,
                                                  void* context);
 #endif
-CIPHER_MODULE_EXPORT const CipherModuleApi* get_cipher_module_api(void);
 
 #ifdef __cplusplus
 }

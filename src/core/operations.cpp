@@ -4,7 +4,6 @@
 #include "core/secure_memory.hpp"
 
 #include <openssl/crypto.h>
-#include <openssl/evp.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -305,20 +304,13 @@ bool select_key(const SecureBytes& record,
     return true;
 }
 
-bool spool_input(std::istream& source, FILE* spool, std::uint64_t& size,
-                 std::array<std::uint8_t, 32>& digest) {
-    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> digest_context(
-        EVP_MD_CTX_new(), EVP_MD_CTX_free);
-    if (!digest_context || EVP_DigestInit_ex(digest_context.get(), EVP_sha256(), nullptr) != 1) {
-        return false;
-    }
+bool spool_input(std::istream& source, FILE* spool, std::uint64_t& size) {
     std::array<std::uint8_t, 65536> buffer{};
     size = 0;
     while (true) {
         const std::size_t count = read_chunk(source, buffer.data(), buffer.size());
         if (count != 0) {
             if (size > std::numeric_limits<std::uint64_t>::max() - count ||
-                EVP_DigestUpdate(digest_context.get(), buffer.data(), count) != 1 ||
                 std::fwrite(buffer.data(), 1, count, spool) != count) {
                 OPENSSL_cleanse(buffer.data(), buffer.size());
                 return false;
@@ -334,10 +326,7 @@ bool spool_input(std::istream& source, FILE* spool, std::uint64_t& size,
         }
     }
     OPENSSL_cleanse(buffer.data(), buffer.size());
-    unsigned int digest_size = 0;
-    return EVP_DigestFinal_ex(digest_context.get(), digest.data(), &digest_size) == 1 &&
-           digest_size == digest.size() && std::fflush(spool) == 0 &&
-           std::fseek(spool, 0, SEEK_SET) == 0;
+    return std::fflush(spool) == 0 && std::fseek(spool, 0, SEEK_SET) == 0;
 }
 
 bool copy_file_stream(FILE* source, std::ostream& destination) {
@@ -487,16 +476,15 @@ int execute_cli(const CommandLineOptions& options, const char* executable_path) 
         return 1;
     }
     std::uint64_t input_size = 0;
-    std::array<std::uint8_t, 32> input_digest{};
     if (encrypting &&
-        !spool_input(*input, input_spool.get(), input_size, input_digest)) {
+        !spool_input(*input, input_spool.get(), input_size)) {
         std::cerr << "Не удалось подготовить входные данные для шифрования.\n";
         return 1;
     }
     FileStreamContext transform_context{input, input_spool.get(), output_spool.get()};
     const ConstBuffer key_buffer{encryption_key.data(), encryption_key.size()};
     const bool transformed = options.mode == OperationMode::ENCRYPT
-        ? api->encrypt_stream(key_buffer, input_size, input_digest.data(),
+        ? api->encrypt_stream(key_buffer, input_size,
                               read_stream_callback, write_stream_callback,
                               &transform_context) == CIPHER_MODULE_STATUS_OK
         : api->decrypt_stream(key_buffer, read_stream_callback,
