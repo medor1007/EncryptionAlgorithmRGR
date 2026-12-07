@@ -23,9 +23,9 @@ bool authenticate_user() {
     const char* error = nullptr;
     if (!std::getline(terminal, password)) {
         error = "Не удалось прочитать пароль.";
-    } else if (password.size() < expected_password.size()) {
+    } else if (password.size() < 3) {
         error = "Пароль слишком короткий.";
-    } else if (password.size() > expected_password.size()) {
+    } else if (password.size() > 1024) {
         error = "Пароль слишком длинный.";
     } else if (password != expected_password) {
         error = "Введён неверный пароль.";
