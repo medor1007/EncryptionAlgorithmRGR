@@ -18,7 +18,7 @@ bool authenticate_user() {
     }
 
     std::cerr << "Введите пароль: ";
-    const std::string expected_password = "640504";
+    const std::string expected_password = "123";
     std::string password;
     const char* error = nullptr;
     if (!std::getline(terminal, password)) {
