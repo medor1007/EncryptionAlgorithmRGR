@@ -373,9 +373,15 @@ std::string default_key_destination(const CommandLineOptions& options) {
 }
 
 bool save_encryption_key(const CommandLineOptions& options, const SecureBytes& record) {
-    const bool announce = options.save_key_path.empty() || options.save_key_path == "-";
+    const bool announce = !options.menu &&
+                          (options.save_key_path.empty() || options.save_key_path == "-");
     CommandLineOptions destination_options = options;
-    if (announce) destination_options.save_key_path = default_key_destination(options);
+    if (options.menu) {
+        destination_options.save_key_path = options.key_path;
+        destination_options.key_path.clear();
+    } else if (announce) {
+        destination_options.save_key_path = default_key_destination(options);
+    }
     const auto& path = destination_options.save_key_path;
     if (announce && options.key_path != "-") {
         std::error_code error;
@@ -389,7 +395,15 @@ bool save_encryption_key(const CommandLineOptions& options, const SecureBytes& r
         return false;
     }
 
-    if (!write_cli_bytes(path, record.data(), record.size())) {
+    const bool saved = options.menu
+        ? write_file(path, [&](std::ostream& output) {
+            SecureBytes current_key;
+            return read_file(path, current_key, record.size()) && current_key == record &&
+                   static_cast<bool>(output.write(reinterpret_cast<const char*>(record.data()),
+                                                   static_cast<std::streamsize>(record.size())));
+        })
+        : write_cli_bytes(path, record.data(), record.size());
+    if (!saved) {
         std::cerr << "Не удалось записать ключ шифрования в «" << path << "».\n";
         return false;
     }

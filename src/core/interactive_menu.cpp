@@ -102,6 +102,7 @@ int run_interactive_menu(const char* executable_path) {
         if (algorithm_choice == 0) return 0;
 
         const std::string algorithm = algorithm_choice == 1 ? "hill" : "elgamal";
+        const std::string key_path = algorithm + ".keys.bin";
         while (true) {
             std::cout << "\nВыбран шифр: "
                       << (algorithm_choice == 1 ? "Хилла" : "Эль-Гамаля") << "\n"
@@ -117,15 +118,11 @@ int run_interactive_menu(const char* executable_path) {
 
             CommandLineOptions options;
             options.algorithm = algorithm;
+            options.menu = true;
             if (operation_choice == 5) {
                 options.mode = OperationMode::GENERATE_KEY;
                 options.mode_set = true;
-                options.save_key_path = read_menu_path("Куда сохранить пару ключей");
-                if (!std::cin) return 1;
-                if (options.save_key_path.empty() || options.save_key_path == "-") {
-                    std::cerr << "В меню укажите путь к файлу ключей.\n";
-                    continue;
-                }
+                options.save_key_path = key_path;
                 if (run_menu_operation([&] { return execute_cli(options, executable_path) == 0; })) {
                     std::cout << "Пара ключей сохранена в «"
                               << options.save_key_path << "».\n";
@@ -137,15 +134,11 @@ int run_interactive_menu(const char* executable_path) {
             const bool encrypting = operation_choice == 1 || operation_choice == 3;
             options.mode = encrypting ? OperationMode::ENCRYPT : OperationMode::DECRYPT;
             options.mode_set = true;
-            options.key_path = read_menu_path("Файл ключа");
-            if (!std::cin) return 1;
-            if (options.key_path.empty() || options.key_path == "-") {
-                std::cerr << "В меню укажите путь к файлу ключей.\n";
-                continue;
-            }
+            options.key_path = key_path;
             std::error_code filesystem_error;
             if (!std::filesystem::is_regular_file(options.key_path, filesystem_error)) {
-                std::cerr << "Файл ключа не найден или недоступен.\n";
+                std::cerr << "Файл «" << key_path
+                          << "» не найден или недоступен. Создайте ключ в пункте 5.\n";
                 continue;
             }
             if (!text_mode) {
