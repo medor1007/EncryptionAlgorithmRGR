@@ -110,7 +110,6 @@ private:
     std::size_t buffered_ = 0;
 };
 
-// Обратимость по модулю 256 требует взаимной простоты определителя и 256.
 int inverse_mod_256(int value, int& inverse) {
     value %= 256;
     if (value < 0) {

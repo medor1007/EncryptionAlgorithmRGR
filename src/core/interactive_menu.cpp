@@ -89,7 +89,7 @@ bool decode_hex(const std::string& text, SecureBytes& bytes) {
     return true;
 }
 
-} // namespace
+}
 
 int run_interactive_menu(const char* executable_path) {
     while (true) {

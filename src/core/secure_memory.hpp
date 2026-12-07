@@ -7,7 +7,6 @@
 #include <memory>
 #include <vector>
 
-// Очистка выполняется и при росте контейнера, когда старый буфер освобождается.
 template <typename T>
 struct SecureAllocator {
     using value_type = T;

@@ -127,7 +127,6 @@ FilePtr create_private_output(const std::filesystem::path& path) {
     return FilePtr(file);
 }
 
-// Поток C++ пишет в уже открытый закрытый от других пользователей файл.
 class PrivateOutputBuffer : public std::streambuf {
 public:
     explicit PrivateOutputBuffer(FILE* file) : file_(file) {}
@@ -223,7 +222,6 @@ struct OwnedModuleBuffer {
     }
 };
 
-// Формат файла пары ключей: сигнатура, длины и содержимое двух ключей.
 constexpr std::array<std::uint8_t, 8> KEY_PAIR_MAGIC{
     'C', 'R', 'Y', 'P', 'K', 'E', 'Y', '1'};
 
@@ -393,7 +391,6 @@ bool save_encryption_key(const CommandLineOptions& options, const SecureBytes& r
     if (announce && options.key_path != "-") {
         std::error_code error;
         if (std::filesystem::equivalent(options.key_path, path, error)) {
-            // При повторном шифровании можно взять уже сохранённую пару.
             destination_options.key_path.clear();
         }
     }
@@ -430,7 +427,7 @@ bool load_operation_key(const CommandLineOptions& options, const CipherModule& m
     return true;
 }
 
-} // namespace
+}
 
 int execute_cli(const CommandLineOptions& options, const char* executable_path) {
     std::string path_error;
@@ -484,7 +481,6 @@ int execute_cli(const CommandLineOptions& options, const char* executable_path) 
         std::cerr << "Не удалось открыть входной или временный файл.\n";
         return 1;
     }
-    // Временные файлы используют небуферизованные дескрипторы.
     if ((input_spool && std::setvbuf(input_spool.get(), nullptr, _IONBF, 0) != 0) ||
         std::setvbuf(output_spool.get(), nullptr, _IONBF, 0) != 0) {
         std::cerr << "Не удалось настроить двоичные потоки.\n";

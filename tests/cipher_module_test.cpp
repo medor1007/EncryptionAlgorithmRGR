@@ -200,14 +200,12 @@ bool check_round_trip(const CipherModuleApi* api,
     return true;
 }
 
-// Старые контейнеры задаются явно: новые операции создают только формат версии 3.
 bool check_legacy_formats(const CipherModuleApi* api,
                           std::vector<std::uint8_t> private_key,
                           bool is_hill) {
     if (!is_hill) {
         constexpr std::size_t field_size = 256;
         if (private_key.size() != 4 + 3 * field_size) return false;
-        // Старый шифротекст ниже подготовлен для закрытого показателя 2.
         std::fill_n(private_key.end() - field_size, field_size, 0);
         private_key.back() = 2;
     }
@@ -225,7 +223,6 @@ bool check_legacy_formats(const CipherModuleApi* api,
         const std::size_t offset = ciphertext.size();
         ciphertext.resize(offset + (is_hill ? 2 : 512), 0);
         if (!is_hill) {
-            // При x = 2 и r = 3: a = 8, b = 2^2040 * 64 = 2^2046.
             ciphertext[offset + 255] = 8;
             ciphertext[offset + 256] = 64;
         }

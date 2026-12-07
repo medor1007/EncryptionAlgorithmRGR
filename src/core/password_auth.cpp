@@ -7,7 +7,6 @@
 #include <string>
 
 bool authenticate_user() {
-    // Пароль читается из терминала: стандартный ввод может содержать данные для шифрования.
 #ifdef _WIN32
     std::ifstream terminal("CONIN$");
 #else

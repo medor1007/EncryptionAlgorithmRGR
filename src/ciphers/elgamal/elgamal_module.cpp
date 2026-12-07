@@ -125,7 +125,6 @@ bool parse_key(const std::uint8_t* key,
         (magic == PUBLIC_KEY_MAGIC && BN_is_one(third.get()))) {
         return false;
     }
-    // Формат ключа использует только группу RFC 3526 с генератором 2.
     BnPtr expected_p(BN_get_rfc3526_prime_2048(nullptr));
     if (!expected_p || BN_cmp(p.get(), expected_p.get()) != 0 || !BN_is_word(g.get(), 2)) {
         return false;
@@ -196,7 +195,6 @@ int generate_keys_impl(const std::uint8_t* parameters,
         return 0;
     }
 
-    // Стандартная группа RFC 3526: параметры фиксированы, закрытый ключ случаен.
     if (BN_get_rfc3526_prime_2048(p.get()) == nullptr ||
         BN_set_word(generator.get(), 2) != 1 ||
         BN_copy(range.get(), p.get()) == nullptr ||
