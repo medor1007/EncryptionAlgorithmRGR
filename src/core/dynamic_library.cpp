@@ -1,7 +1,5 @@
 #include "core/dynamic_library.hpp"
 
-#include <sstream>
-
 #ifdef _WIN32
 #include <windows.h>
 #else

@@ -17,7 +17,6 @@ const std::unordered_map<std::string, std::string> ALIASES{
     {"-s", "--save-key"},
     {"-w", "--write-key"},
     {"-u", "--menu"},
-    {"-h", "--help"},
 };
 
 bool assign_value(int& index,
@@ -88,13 +87,11 @@ ParseResult parse_command_line(int argc,
                                CommandLineOptions& options,
                                std::string& error) {
     if (argc <= 1) {
-        options.help = true;
         return ParseResult::HELP;
     }
     for (int index = 1; index < argc; ++index) {
         if (std::string(argv[index]) == "--help" ||
             std::string(argv[index]) == "-h") {
-            options.help = true;
             return ParseResult::HELP;
         }
     }
@@ -109,7 +106,6 @@ ParseResult parse_command_line(int argc,
             option.erase(equals_position);
             has_inline_value = true;
         }
-        if (option == "--help" || option == "-h") continue;
         const auto alias = ALIASES.find(option);
         if (alias != ALIASES.end()) {
             option = alias->second;
@@ -171,7 +167,6 @@ ParseResult parse_command_line(int argc,
         }
     }
 
-    if (options.help) return ParseResult::HELP;
     if (options.menu) {
         if (argc != 2) {
             error = "Аргумент --menu нельзя сочетать с другими параметрами.";

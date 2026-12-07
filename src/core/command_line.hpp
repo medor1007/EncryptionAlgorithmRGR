@@ -2,7 +2,6 @@
 #define COMMAND_LINE_HPP
 
 #include <string>
-#include <vector>
 
 enum class OperationMode {
     ENCRYPT,
@@ -11,7 +10,6 @@ enum class OperationMode {
 };
 
 struct CommandLineOptions {
-    bool help = false;
     bool menu = false;
     std::string algorithm;
     OperationMode mode = OperationMode::ENCRYPT;

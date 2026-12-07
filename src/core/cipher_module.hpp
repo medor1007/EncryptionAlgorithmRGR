@@ -17,7 +17,6 @@ public:
     bool load(const std::string& path, std::string& error);
     void unload();
     bool is_loaded() const;
-    const char* name() const;
     const CipherModuleApi* api() const;
 
 private:

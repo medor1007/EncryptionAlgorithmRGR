@@ -74,12 +74,6 @@ bool CipherModule::is_loaded() const {
     return api_ != nullptr && library_.is_loaded();
 }
 
-const char* CipherModule::name() const {
-    if (!is_loaded()) return "";
-    const AlgorithmInfo* information = api_->get_algorithm_info();
-    return information == nullptr ? "" : information->algorithm_name;
-}
-
 const CipherModuleApi* CipherModule::api() const {
     return is_loaded() ? api_ : nullptr;
 }

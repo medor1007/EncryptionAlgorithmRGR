@@ -3,19 +3,19 @@
 #include "core/operations.hpp"
 #include "core/password_auth.hpp"
 
-#include <cstdio>
 #include <exception>
 #include <iostream>
 #include <string>
 
 #ifdef _WIN32
+#include <cstdio>
 #define NOMINMAX
 #include <windows.h>
 #include <fcntl.h>
 #include <io.h>
 #endif
 
-int main(int argc, char* argv[]) {
+int main(int argc, char* argv[]) try {
 #ifdef _WIN32
     SetConsoleCP(CP_UTF8);
     SetConsoleOutputCP(CP_UTF8);
@@ -29,27 +29,23 @@ int main(int argc, char* argv[]) {
         return 0;
     }
     if (result == ParseResult::ERROR) {
-        std::cerr << error << '\n' << command_line_help(executable_path);
+        std::cerr << error << '\n';
         return 2;
     }
 #ifdef _WIN32
-    _setmode(_fileno(stdin), _O_BINARY);
-    _setmode(_fileno(stdout), _O_BINARY);
+    if (_setmode(_fileno(stdin), _O_BINARY) == -1 ||
+        _setmode(_fileno(stdout), _O_BINARY) == -1) {
+        std::cerr << "Не удалось включить двоичный режим стандартных потоков.\n";
+        return 1;
+    }
 #endif
-    if (std::setvbuf(stdin, nullptr, _IONBF, 0) != 0 ||
-        std::setvbuf(stdout, nullptr, _IONBF, 0) != 0) {
-        std::cerr << "Не удалось настроить стандартные потоки.\n";
-        return 1;
-    }
-    try {
-        if (!authenticate_user()) return 1;
-        if (options.menu) return run_interactive_menu(executable_path);
-        return execute_cli(options, executable_path);
-    } catch (const std::exception& exception) {
-        std::cerr << "Операция прервана из-за ошибки: " << exception.what() << '\n';
-        return 1;
-    } catch (...) {
-        std::cerr << "Операция прервана из-за неизвестной ошибки.\n";
-        return 1;
-    }
+    if (!authenticate_user()) return 1;
+    if (options.menu) return run_interactive_menu(executable_path);
+    return execute_cli(options, executable_path);
+} catch (const std::exception& exception) {
+    std::cerr << "Операция прервана из-за ошибки: " << exception.what() << '\n';
+    return 1;
+} catch (...) {
+    std::cerr << "Операция прервана из-за неизвестной ошибки.\n";
+    return 1;
 }
