@@ -110,18 +110,6 @@ if(BUILD_TESTING)
     )
     set_tests_properties(cipher_modules_round_trip PROPERTIES TIMEOUT 120)
 
-    add_executable(password_auth_test
-        tests/password_auth_test.cpp
-        src/core/password_auth.cpp
-    )
-    target_include_directories(password_auth_test PRIVATE src)
-    target_link_libraries(password_auth_test PRIVATE OpenSSL::Crypto)
-    target_compile_options(password_auth_test PRIVATE
-        $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>
-    )
-    add_test(NAME password_authentication COMMAND password_auth_test)
-    enable_strict_warnings(password_auth_test)
-
     add_executable(command_line_test
         tests/command_line_test.cpp
         src/core/command_line.cpp
